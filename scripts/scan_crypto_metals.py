@@ -3,10 +3,11 @@ import json
 import asyncio
 import httpx
 from pathlib import Path
-
+import csv
+from datetime import datetime, timezone
 BASE = "https://external-api.kalshi.com/trade-api/v2"
 STATE_FILE = Path("alerts_state.json")
-
+HISTORY_FILE = Path("signals_history.csv")
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
@@ -50,7 +51,24 @@ async def api_get(client, url, params=None):
             await asyncio.sleep(delay)
 
     raise RuntimeError("Kalshi no respondió después de varios intentos.")
+def save_signal(asset, ticker, title, direction, ratio, yes_bid, total):
+    new_file = not HISTORY_FILE.exists()
 
+    with HISTORY_FILE.open("a", newline="", encoding="utf-8") as file:
+        writer = csv.writer(file)
+
+        if new_file:
+            writer.writerow([
+                "timestamp", "asset", "ticker", "market",
+                "direction", "yes_pressure", "yes_bid",
+                "depth", "result"
+            ])
+
+        writer.writerow([
+            datetime.now(timezone.utc).isoformat(),
+            asset, ticker, title, direction,
+            round(ratio * 100, 2), yes_bid, total, "PENDING"
+        ])
 def load_state():
     try:
         return json.loads(STATE_FILE.read_text())
@@ -192,7 +210,8 @@ async def scan():
                             f"Sin operaciones automáticas."
                         )
 
-                        await telegram(client, message)
+                        await telegram(client, message) 
+                        save_signal(asset, ticker, title, direction, ratio, yes_bid, total)
                         alerts += 1
                         print(f"Alerta enviada: {ticker} {direction}")
 
