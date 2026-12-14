@@ -10,7 +10,6 @@ STATE_FILE = Path("alerts_state.json")
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
 
-# Activos que queremos vigilar
 ASSETS = {
     "BTC": ["bitcoin", "btc"],
     "ETH": ["ethereum", "ether", "eth"],
@@ -25,6 +24,33 @@ ASSETS = {
     "SILVER": ["silver", "plata"],
 }
 
+async def api_get(client, url, params=None):
+    for attempt in range(5):
+        try:
+            response = await client.get(url, params=params)
+
+            if response.status_code == 429 or response.status_code >= 500:
+                retry = response.headers.get("Retry-After")
+                delay = float(retry) if retry else min(3 * (2 ** attempt), 45)
+                print(f"Kalshi respondió {response.status_code}. Esperando {delay}s.")
+                await asyncio.sleep(delay)
+                continue
+
+            response.raise_for_status()
+            await asyncio.sleep(0.4)
+            return response.json()
+
+        except httpx.HTTPStatusError:
+            raise
+        except (httpx.TimeoutException, httpx.TransportError) as error:
+            if attempt == 4:
+                raise
+            delay = min(3 * (2 ** attempt), 45)
+            print(f"Error de conexión: {error}. Reintentando en {delay}s.")
+            await asyncio.sleep(delay)
+
+    raise RuntimeError("Kalshi no respondió después de varios intentos.")
+
 def load_state():
     try:
         return json.loads(STATE_FILE.read_text())
@@ -33,13 +59,13 @@ def load_state():
 
 async def telegram(client, message):
     if not TOKEN or not CHAT_ID:
-        print("Faltan los secretos de Telegram.")
-        return
+        raise RuntimeError("Faltan los secretos de Telegram.")
 
     url = f"https://api.telegram.org/bot{TOKEN}/sendMessage"
     response = await client.post(
         url,
-        json={"chat_id": CHAT_ID, "text": message}
+        json={"chat_id": CHAT_ID, "text": message},
+        timeout=20
     )
     response.raise_for_status()
 
@@ -51,13 +77,14 @@ def identify_asset(text):
     return None
 
 def is_15_minute(series):
-    ticker = str(series.get("ticker", "")).lower()
-    title = str(series.get("title", "")).lower()
-    frequency = str(series.get("frequency", "")).lower()
-    description = f"{ticker} {title} {frequency}"
+    text = (
+        str(series.get("ticker", "")) + " " +
+        str(series.get("title", "")) + " " +
+        str(series.get("frequency", ""))
+    ).lower()
 
     markers = ("15m", "15-min", "15 min", "15 minute")
-    return any(marker in description for marker in markers)
+    return any(marker in text for marker in markers)
 
 def get_depth(levels):
     return sum(float(level[1]) for level in levels[-5:])
@@ -65,22 +92,20 @@ def get_depth(levels):
 async def scan():
     state = load_state()
     new_state = {}
+    errors = 0
+    checked = 0
+    alerts = 0
 
-    async with httpx.AsyncClient(timeout=25) as client:
-        # Descubrir las series disponibles en Kalshi
-        response = await client.get(f"{BASE}/series")
-        response.raise_for_status()
-        series_list = response.json().get("series", [])
+    async with httpx.AsyncClient(timeout=30) as client:
+        data = await api_get(client, f"{BASE}/series")
+        series_list = data.get("series", [])
 
         targets = []
         for series in series_list:
             if not is_15_minute(series):
                 continue
 
-            text = (
-                str(series.get("ticker", "")) + " " +
-                str(series.get("title", ""))
-            )
+            text = str(series.get("ticker", "")) + " " + str(series.get("title", ""))
             asset = identify_asset(text)
 
             if asset:
@@ -90,16 +115,17 @@ async def scan():
 
         for series_ticker, asset in targets:
             try:
-                response = await client.get(
+                data = await api_get(
+                    client,
                     f"{BASE}/markets",
                     params={
                         "series_ticker": series_ticker,
                         "status": "open",
-                        "limit": 1000
+                        "limit": 100
                     }
                 )
-                response.raise_for_status()
-                markets = response.json().get("markets", [])
+
+                markets = data.get("markets", [])
 
                 for market in markets:
                     ticker = market.get("ticker")
@@ -108,71 +134,82 @@ async def scan():
                     if not ticker:
                         continue
 
-                    book_response = await client.get(
-                        f"{BASE}/markets/{ticker}/orderbook",
-                        params={"depth": 10}
-                    )
-                    book_response.raise_for_status()
+                    try:
+                        book_data = await api_get(
+                            client,
+                            f"{BASE}/markets/{ticker}/orderbook",
+                            params={"depth": 10}
+                        )
 
-                    book = book_response.json().get("orderbook_fp", {})
-                    yes = book.get("yes_dollars", [])
-                    no = book.get("no_dollars", [])
+                        book = book_data.get("orderbook_fp", {})
+                        yes = book.get("yes_dollars", [])
+                        no = book.get("no_dollars", [])
 
-                    if not yes or not no:
-                        continue
+                        if not yes or not no:
+                            continue
 
-                    yes_depth = get_depth(yes)
-                    no_depth = get_depth(no)
-                    total = yes_depth + no_depth
+                        yes_depth = get_depth(yes)
+                        no_depth = get_depth(no)
+                        total = yes_depth + no_depth
 
-                    if total < 25:
-                        continue
+                        if total < 25:
+                            continue
 
-                    ratio = yes_depth / total
+                        ratio = yes_depth / total
 
-                    if ratio >= 0.68:
-                        direction = "YES"
-                    elif ratio <= 0.32:
-                        direction = "NO"
-                    else:
-                        continue
+                        if ratio >= 0.68:
+                            direction = "YES"
+                        elif ratio <= 0.32:
+                            direction = "NO"
+                        else:
+                            continue
 
-                    # Evitar repetir la misma señal para el mismo mercado
-                    key = f"{ticker}:{direction}"
-                    new_state[key] = True
+                        key = f"{ticker}:{direction}"
+                        new_state[key] = True
+                        checked += 1
 
-                    if state.get(key):
-                        continue
+                        if state.get(key):
+                            continue
 
-                    yes_bid = float(yes[-1][0])
-                    no_bid = float(no[-1][0])
-                    yes_ask = 1.0 - no_bid
-                    spread = yes_ask - yes_bid
+                        yes_bid = float(yes[-1][0])
+                        no_bid = float(no[-1][0])
+                        yes_ask = 1.0 - no_bid
+                        spread = yes_ask - yes_bid
 
-                    message = (
-                        f"📊 SEÑAL KALSHI: {direction}\n\n"
-                        f"Activo: {asset}\n"
-                        f"Mercado: {title}\n"
-                        f"Ticker: {ticker}\n\n"
-                        f"Presión YES: {ratio * 100:.1f}%\n"
-                        f"Presión NO: {(1-ratio) * 100:.1f}%\n"
-                        f"YES bid: ${yes_bid:.3f}\n"
-                        f"YES ask estimado: ${yes_ask:.3f}\n"
-                        f"Spread: {spread * 100:.1f}¢\n\n"
-                        f"Profundidad total: {total:.0f} contratos\n"
-                        f"⚠️ Señal orientativa basada en el libro "
-                        f"de órdenes. No garantiza resultados.\n"
-                        f"Sin operaciones automáticas."
-                    )
+                        message = (
+                            f"📊 SEÑAL KALSHI: {direction}\n\n"
+                            f"Activo: {asset}\n"
+                            f"Mercado: {title}\n"
+                            f"Ticker: {ticker}\n\n"
+                            f"Presión YES: {ratio * 100:.1f}%\n"
+                            f"Presión NO: {(1-ratio) * 100:.1f}%\n"
+                            f"YES bid: ${yes_bid:.3f}\n"
+                            f"YES ask estimado: ${yes_ask:.3f}\n"
+                            f"Spread: {spread * 100:.1f}¢\n\n"
+                            f"Profundidad total: {total:.0f}\n"
+                            f"⚠️ Señal orientativa basada en el libro "
+                            f"de órdenes. No garantiza resultados.\n"
+                            f"Sin operaciones automáticas."
+                        )
 
-                    await telegram(client, message)
-                    print(f"Alerta enviada: {ticker} {direction}")
+                        await telegram(client, message)
+                        alerts += 1
+                        print(f"Alerta enviada: {ticker} {direction}")
+
+                    except Exception as error:
+                        errors += 1
+                        print(f"Error en mercado {ticker}: {error}")
 
             except Exception as error:
-                print(f"Error en {series_ticker}: {error}")
+                errors += 1
+                print(f"Error en serie {series_ticker}: {error}")
 
-    STATE_FILE.write_text(json.dumps(new_state, indent=2))
-    print("Escaneo terminado.")
+        STATE_FILE.write_text(json.dumps(new_state, indent=2))
+
+    print(f"Escaneo terminado. Mercados con señal: {checked}. Alertas nuevas: {alerts}. Errores: {errors}.")
+
+    if errors and checked == 0 and alerts == 0:
+        raise RuntimeError("El escaneo tuvo errores y no pudo validar señales.")
 
 if __name__ == "__main__":
     asyncio.run(scan())
