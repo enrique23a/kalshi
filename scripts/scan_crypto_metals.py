@@ -115,7 +115,51 @@ def is_15_minute(series):
 
 def get_depth(levels):
     return sum(float(level[1]) for level in levels[-5:])
+async def get_price_analysis(client, asset):
+    symbol = PRICE_SYMBOLS.get(asset)
 
+    if not symbol:
+        return None
+
+    response = await client.get(
+        f"{PRICE_API}/klines",
+        params={
+            "symbol": symbol,
+            "interval": "1m",
+            "limit": 16
+        }
+    )
+    response.raise_for_status()
+    candles = response.json()
+
+    if len(candles) < 16:
+        return None
+
+    closes = [float(candle[4]) for candle in candles]
+    current = closes[-1]
+    previous = closes[-2]
+    five_min_ago = closes[-6]
+    fifteen_min_ago = closes[-1] if len(closes) < 16 else closes[0]
+
+    change_1m = (current / previous - 1) * 100
+    change_5m = (current / five_min_ago - 1) * 100
+    change_15m = (current / fifteen_min_ago - 1) * 100
+
+    if change_1m > 0 and change_5m > 0:
+        trend = "ALCISTA"
+    elif change_1m < 0 and change_5m < 0:
+        trend = "BAJISTA"
+    else:
+        trend = "MIXTA"
+
+    return {
+        "symbol": symbol,
+        "price": current,
+        "change_1m": change_1m,
+        "change_5m": change_5m,
+        "change_15m": change_15m,
+        "trend": trend
+    }
 async def scan():
     state = load_state()
     new_state = {}
