@@ -246,27 +246,40 @@ async def scan():
                         no_bid = float(no[-1][0])
                         yes_ask = 1.0 - no_bid
                         spread = yes_ask - yes_bid
+price_data = await get_price_analysis(client, asset)
 
-                        message = (
-                            f"📊 SEÑAL KALSHI: {direction}\n\n"
-                            f"Activo: {asset}\n"
-                            f"Mercado: {title}\n"
-                            f"Ticker: {ticker}\n\n"
-                            f"Presión YES: {ratio * 100:.1f}%\n"
-                            f"Presión NO: {(1-ratio) * 100:.1f}%\n"
-                            f"YES bid: ${yes_bid:.3f}\n"
-                            f"YES ask estimado: ${yes_ask:.3f}\n"
-                            f"Spread: {spread * 100:.1f}¢\n\n"
-                            f"Profundidad total: {total:.0f}\n"
-                            f"⚠️ Señal orientativa basada en el libro "
-                            f"de órdenes. No garantiza resultados.\n"
-                            f"Sin operaciones automáticas."
-                        )
-
-                        await telegram(client, message) 
-                        save_signal(asset, ticker, title, direction, ratio, yes_bid, total)
-                        alerts += 1
-                        print(f"Alerta enviada: {ticker} {direction}")
+if price_data:
+    price_text = (
+        f"Precio actual: ${price_data['price']:,.4f}\n"
+        f"Último minuto: {price_data['change_1m']:+.3f}%\n"
+        f"Últimos 5 min: {price_data['change_5m']:+.3f}%\n"
+        f"Últimos 15 min: {price_data['change_15m']:+.3f}%\n"
+        f"Tendencia: {price_data['trend']}\n"
+)
+else:
+    price_text = "Precio externo: no disponible\n"
+message = (
+    f"📊 ANÁLISIS KALSHI: {direction}\n\n"
+    f"Activo: {asset}\n"
+    f"Mercado: {title}\n"
+    f"Ticker: {ticker}\n\n"
+    f"📈 PRECIO DEL ACTIVO\n"
+    f"{price_text}\n"
+    f"📚 LIBRO DE ÓRDENES\n"
+    f"Presión YES: {ratio * 100:.1f}%\n"
+    f"Presión NO: {(1-ratio) * 100:.1f}%\n"
+    f"YES bid: ${yes_bid:.3f}\n"
+    f"YES ask: ${yes_ask:.3f}\n"
+    f"Spread: {spread * 100:.1f}¢\n"
+    f"Profundidad: {total:.0f}\n\n"
+    f"⚠️ DECISIÓN: OBSERVAR\n"
+    f"Esta señal aún no confirma una entrada.\n"
+    f"Sin operaciones automáticas."
+)
+await telegram(client, message) 
+save_signal(asset, ticker, title, direction, ratio, yes_bid, total)
+alerts += 1
+print(f"Alerta enviada: {ticker} {direction}")
 
                     except Exception as error:
                         errors += 1
