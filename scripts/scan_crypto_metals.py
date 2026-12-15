@@ -286,7 +286,7 @@ async def scan():
                         )
 
                         await telegram(client, message)
-                        save_signal(asset, ticker, title, direction, ratio, yes_bid, total)
+                        save_signal(asset, ticker, title, direction, ratio, yes_bid, total, price_data)
                         alerts += 1
                         print(f"Alerta enviada: {ticker} {direction}")
                     except Exception as error:
