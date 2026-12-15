@@ -60,31 +60,65 @@ async def api_get(client, url, params=None):
             await asyncio.sleep(delay)
 
     raise RuntimeError("Kalshi no respondió después de varios intentos.")
+
 def save_signal(asset, ticker, title, direction, ratio, yes_bid, total, price_data=None):
-    new_file = not HISTORY_FILE.exists()
+    columns = [
+        "timestamp", "asset", "ticker", "market",
+        "direction", "yes_pressure", "yes_bid", "depth",
+        "price", "change_1m", "change_5m", "change_15m",
+        "trend", "result", "evaluated_at"
+    ]
+
+    rows = []
+
+    if HISTORY_FILE.exists():
+        with HISTORY_FILE.open("r", newline="", encoding="utf-8") as file:
+            reader = csv.DictReader(file)
+            old_columns = reader.fieldnames or []
+            rows = list(reader)
+
+        # Conservar cualquier columna adicional del historial.
+        for column in old_columns:
+            if column not in columns:
+                columns.append(column)
+
+        # Migrar las filas antiguas sin borrar resultados.
+        temp_file = HISTORY_FILE.with_suffix(".tmp")
+
+        with temp_file.open("w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=columns)
+            writer.writeheader()
+            writer.writerows(rows)
+
+        temp_file.replace(HISTORY_FILE)
+
+    else:
+        with HISTORY_FILE.open("w", newline="", encoding="utf-8") as file:
+            writer = csv.DictWriter(file, fieldnames=columns)
+            writer.writeheader()
+
+    new_row = {
+        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "asset": asset,
+        "ticker": ticker,
+        "market": title,
+        "direction": direction,
+        "yes_pressure": round(ratio * 100, 2),
+        "yes_bid": yes_bid,
+        "depth": total,
+        "price": price_data["price"] if price_data else "",
+        "change_1m": price_data["change_1m"] if price_data else "",
+        "change_5m": price_data["change_5m"] if price_data else "",
+        "change_15m": price_data["change_15m"] if price_data else "",
+        "trend": price_data["trend"] if price_data else "",
+        "result": "PENDING",
+        "evaluated_at": ""
+    }
 
     with HISTORY_FILE.open("a", newline="", encoding="utf-8") as file:
-        writer = csv.writer(file)
+        writer = csv.DictWriter(file, fieldnames=columns)
+        writer.writerow(new_row)
 
-        if new_file:
-            writer.writerow([
-                "timestamp", "asset", "ticker", "market",
-                "direction", "yes_pressure", "yes_bid",
-                "depth", "price", "change_1m",
-                "change_5m", "change_15m", "trend", "result"
-            ])
-
-        writer.writerow([
-            datetime.now(timezone.utc).isoformat(),
-            asset, ticker, title, direction,
-            round(ratio * 100, 2), yes_bid, total,
-            price_data["price"] if price_data else "",
-            price_data["change_1m"] if price_data else "",
-            price_data["change_5m"] if price_data else "",
-            price_data["change_15m"] if price_data else "",
-            price_data["trend"] if price_data else "",
-            "PENDING"
-        ])
 def load_state():
     try:
         return json.loads(STATE_FILE.read_text())
