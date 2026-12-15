@@ -93,7 +93,39 @@ async def evaluate():
     print(f"PRECISIÓN: {accuracy:.2f}%")
     print(f"Actualizadas: {updated}")
     print(f"Errores: {errors}")
+    print("\n----- RENDIMIENTO POR ACTIVO -----")
 
+    by_asset = {}
+
+    for row in rows:
+        asset = row.get("asset", "UNKNOWN")
+        result = row.get("result", "").upper()
+
+        if asset not in by_asset:
+            by_asset[asset] = {"WIN": 0, "LOSS": 0}
+
+        if result in ("WIN", "LOSS"):
+            by_asset[asset][result] += 1
+
+    for asset, stats in sorted(by_asset.items()):
+        wins_asset = stats["WIN"]
+        losses_asset = stats["LOSS"]
+        total_asset = wins_asset + losses_asset
+
+        accuracy_asset = (
+            wins_asset / total_asset * 100
+            if total_asset else 0
+        )
+
+        print(
+            f"{asset}: {wins_asset} WIN | "
+            f"{losses_asset} LOSS | "
+            f"{accuracy_asset:.1f}% "
+            f"({total_asset} evaluadas)"
+        )
+
+        if total_asset < 20:
+            print("  Muestra insuficiente para evaluar ventaja.")
 
 if __name__ == "__main__":
     asyncio.run(evaluate())
