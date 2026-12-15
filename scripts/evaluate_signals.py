@@ -22,10 +22,13 @@ async def evaluate():
         return
 
     with HISTORY_FILE.open("r", newline="", encoding="utf-8") as file:
-        reader = csv.DictReader(file)
+        reader = csv.DictReader(file, restkey="_extra")
         fieldnames = list(reader.fieldnames or [])
         rows = list(reader)
-
+        rows = [
+            {key: value for key, value in row.items() if key in fieldnames}
+            for row in rows
+        ]
     if not rows:
         print("El historial está vacío.")
         return
