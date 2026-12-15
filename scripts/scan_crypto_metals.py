@@ -10,7 +10,7 @@ STATE_FILE = Path("alerts_state.json")
 HISTORY_FILE = Path("signals_history.csv")
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 CHAT_ID = os.getenv("TELEGRAM_CHAT_ID")
-PRICE_API = "https://api.binance.com/api/v3"
+PRICE_API = "https://data-api.binance.vision/api/v3"
 
 PRICE_SYMBOLS = {
     "BTC": "BTCUSDT",
