@@ -29,6 +29,8 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: python scripts/scan_crypto_metals.py
+      - name: Evaluate settled signals
+        run: python scripts/evaluate_signals.py
 
       - name: Save alert state and signal history
         run: |
@@ -40,4 +42,3 @@ jobs:
           fi
           git diff --cached --quiet || git commit -m "Update alert state and signal history"
           git push
-        
