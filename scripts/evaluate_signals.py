@@ -56,7 +56,7 @@ async def evaluate():
                 status = str(market.get("status", "")).lower()
                 outcome = str(market.get("result", "")).lower()
 
-                if status == "settled" and outcome in ("yes", "no"):
+                if outcome in ("yes", "no"):
                     row["result"] = (
                         "WIN" if direction == outcome else "LOSS"
                     )
