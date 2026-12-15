@@ -286,6 +286,7 @@ async def scan():
                         yes_bid = float(yes[-1][0])
                         no_bid = float(no[-1][0])
                         yes_ask = 1.0 - no_bid
+                        no_ask = 1.0 - yes_bid
                         spread = yes_ask - yes_bid
                         price_data = await get_price_analysis(client, asset)
 
