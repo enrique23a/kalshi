@@ -257,7 +257,7 @@ async def get_metal_price_analysis(client, asset):
         return None
 
 
-
+async def scan():
     state = load_state()
     new_state = {}
     errors = 0
