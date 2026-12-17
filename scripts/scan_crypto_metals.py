@@ -344,6 +344,9 @@ async def get_metal_price_analysis(client, asset):
                         yes_ask = 1.0 - no_bid
                         no_ask = 1.0 - yes_bid
                         spread = yes_ask - yes_bid
+                        if asset in ("GOLD", "SILVER"):
+                        price_data = await get_metal_price_analysis(client, asset)
+                        else:
                         price_data = await get_price_analysis(client, asset)
 
                         if price_data:
