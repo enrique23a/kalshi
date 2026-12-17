@@ -348,7 +348,10 @@ async def scan():
                             price_data = await get_metal_price_analysis(client, asset)
                         else:
                             price_data = await get_price_analysis(client, asset)
-
+                        if not price_data:
+                            new_state.pop(key, None)
+                            checked -= 1
+                            continue
                         if price_data:
                             price_text = (
                                 f"Precio actual: ${price_data['price']:,.4f}\n"
