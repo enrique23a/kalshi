@@ -201,7 +201,63 @@ async def get_price_analysis(client, asset):
         "change_15m": change_15m,
         "trend": trend
     }
-async def scan():
+
+async def get_metal_price_analysis(client, asset):
+    symbol = "xau" if asset == "GOLD" else "silver"
+
+    try:
+        response = await client.get(
+            "https://xaus.com/api/v1/chart",
+            params={
+                "symbol": symbol,
+                "range": "1d",
+                "interval": "1m"
+            }
+        )
+        response.raise_for_status()
+
+        data = response.json()
+        points = data.get("points", [])
+
+        if data.get("data_state", {}).get("status") != "fresh":
+            return None
+
+        if len(points) < 16:
+            return None
+
+        closes = [float(point["c"]) for point in points]
+
+        current = closes[-1]
+        previous = closes[-2]
+        five_min_ago = closes[-6]
+        fifteen_min_ago = closes[-16]
+
+        change_1m = (current / previous - 1) * 100
+        change_5m = (current / five_min_ago - 1) * 100
+        change_15m = (current / fifteen_min_ago - 1) * 100
+
+        if change_1m > 0 and change_5m > 0:
+            trend = "ALCISTA"
+        elif change_1m < 0 and change_5m < 0:
+            trend = "BAJISTA"
+        else:
+            trend = "MIXTA"
+
+        return {
+            "symbol": symbol,
+            "price": current,
+            "change_1m": change_1m,
+            "change_5m": change_5m,
+            "change_15m": change_15m,
+            "trend": trend
+        }
+
+    except Exception as error:
+        print(f"Error consultando {asset}: {error}")
+        return None
+
+
+
     state = load_state()
     new_state = {}
     errors = 0
