@@ -1,134 +1,29 @@
-import csv
-import asyncio
+"""Resolve pending alerts. This script never places orders."""
+import asyncio,csv
+from datetime import datetime,timezone
 from pathlib import Path
-from datetime import datetime, timezone
-
 import httpx
-
-BASE = "https://external-api.kalshi.com/trade-api/v2"
-HISTORY_FILE = Path("signals_history.csv")
-
-
-async def get_market(client, ticker):
-    response = await client.get(f"{BASE}/markets/{ticker}")
-    response.raise_for_status()
-    data = response.json()
-    return data.get("market", data)
-
-
-async def evaluate():
-    if not HISTORY_FILE.exists():
-        print("No existe el historial de señales.")
-        return
-
-    with HISTORY_FILE.open("r", newline="", encoding="utf-8") as file:
-        reader = csv.DictReader(file, restkey="_extra")
-        fieldnames = list(reader.fieldnames or [])
-        rows = list(reader)
-        rows = [
-            {key: value for key, value in row.items() if key in fieldnames}
-            for row in rows
-        ]
-    if not rows:
-        print("El historial está vacío.")
-        return
-
-    if "evaluated_at" not in fieldnames:
-        fieldnames.append("evaluated_at")
-
-    pending = [
-        row for row in rows
-        if row.get("result", "").upper() == "PENDING"
-    ]
-
-    updated = 0
-    errors = 0
-
-    async with httpx.AsyncClient(timeout=25) as client:
-        for row in pending:
-            ticker = row.get("ticker", "").strip()
-            direction = row.get("direction", "").strip().lower()
-
-            if not ticker or direction not in ("yes", "no"):
-                errors += 1
-                continue
-
-            try:
-                market = await get_market(client, ticker)
-
-                status = str(market.get("status", "")).lower()
-                outcome = str(market.get("result", "")).lower()
-
-                if outcome in ("yes", "no"):
-                    row["result"] = (
-                        "WIN" if direction == outcome else "LOSS"
-                    )
-                    row["evaluated_at"] = datetime.now(
-                        timezone.utc
-                    ).isoformat()
-
-                    updated += 1
-                    print(f"{ticker}: {row['result']}")
-                else:
-                    print(f"{ticker}: todavía pendiente")
-
-            except Exception as error:
-                errors += 1
-                print(f"Error en {ticker}: {error}")
-
-            await asyncio.sleep(0.25)
-
-    with HISTORY_FILE.open("w", newline="", encoding="utf-8") as file:
-        writer = csv.DictWriter(file, fieldnames=fieldnames)
-        writer.writeheader()
-        writer.writerows(rows)
-
-    wins = sum(row.get("result") == "WIN" for row in rows)
-    losses = sum(row.get("result") == "LOSS" for row in rows)
-    total = wins + losses
-
-    accuracy = wins / total * 100 if total else 0
-
-    print("----- RESULTADOS DEL BOT -----")
-    print(f"WIN: {wins}")
-    print(f"LOSS: {losses}")
-    print(f"PENDIENTES: {len(pending) - updated}")
-    print(f"PRECISIÓN: {accuracy:.2f}%")
-    print(f"Actualizadas: {updated}")
-    print(f"Errores: {errors}")
-    print("\n----- RENDIMIENTO POR ACTIVO -----")
-
-    by_asset = {}
-
-    for row in rows:
-        asset = row.get("asset", "UNKNOWN")
-        result = row.get("result", "").upper()
-
-        if asset not in by_asset:
-            by_asset[asset] = {"WIN": 0, "LOSS": 0}
-
-        if result in ("WIN", "LOSS"):
-            by_asset[asset][result] += 1
-
-    for asset, stats in sorted(by_asset.items()):
-        wins_asset = stats["WIN"]
-        losses_asset = stats["LOSS"]
-        total_asset = wins_asset + losses_asset
-
-        accuracy_asset = (
-            wins_asset / total_asset * 100
-            if total_asset else 0
-        )
-
-        print(
-            f"{asset}: {wins_asset} WIN | "
-            f"{losses_asset} LOSS | "
-            f"{accuracy_asset:.1f}% "
-            f"({total_asset} evaluadas)"
-        )
-
-        if total_asset < 20:
-            print("  Muestra insuficiente para evaluar ventaja.")
-
-if __name__ == "__main__":
-    asyncio.run(evaluate())
+BASE='https://external-api.kalshi.com/trade-api/v2'; FILE=Path('signals_history.csv')
+async def main():
+ if not FILE.exists(): print('No existe historial'); return
+ with FILE.open(newline='',encoding='utf-8') as f:
+  reader=csv.DictReader(f,restkey='_extra'); fields=list(reader.fieldnames or []); rows=[{k:v for k,v in r.items() if k in fields} for r in reader]
+ if not rows: print('Historial vacío'); return
+ for c in ('result','evaluated_at'):
+  if c not in fields: fields.append(c)
+ pending=[r for r in rows if r.get('result','').upper()=='PENDING']; updated=errors=0
+ async with httpx.AsyncClient(timeout=20) as client:
+  for row in pending:
+   ticker=row.get('ticker','').strip(); direction=row.get('direction','').lower()
+   if not ticker or direction not in ('yes','no'): errors+=1; continue
+   try:
+    res=await client.get(f'{BASE}/markets/{ticker}'); res.raise_for_status(); payload=res.json(); market=payload.get('market',payload); outcome=str(market.get('result','')).lower()
+    if outcome in ('yes','no'):
+     row['result']='WIN' if direction==outcome else 'LOSS'; row['evaluated_at']=datetime.now(timezone.utc).isoformat(); updated+=1
+   except Exception as e: errors+=1; print(f'{ticker}: {e}')
+   await asyncio.sleep(.2)
+ with FILE.open('w',newline='',encoding='utf-8') as f:
+  w=csv.DictWriter(f,fieldnames=fields,extrasaction='ignore'); w.writeheader(); w.writerows(rows)
+ wins=sum(r.get('result')=='WIN' for r in rows); losses=sum(r.get('result')=='LOSS' for r in rows); pending_n=sum(r.get('result')=='PENDING' for r in rows); settled=wins+losses
+ print(f'WIN={wins} LOSS={losses} PENDING={pending_n}'); print(f'Hit rate={wins/settled*100:.1f}%' if settled else 'Sin resultados resueltos'); print(f'Actualizadas={updated} Errores={errors}'); print('El hit rate no equivale a rentabilidad: no incluye precio de entrada, comisiones ni slippage.')
+if __name__=='__main__': asyncio.run(main())
